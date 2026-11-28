@@ -143,24 +143,41 @@ export interface PredictionResult {
   generatedAt: string;
 }
 
-export interface HistoryEntry {
-  month: string;
-  actualUnitsKwh: number;
-  expectedNextUnitsKwh: number;
-  previousBill: number;
-  predictedBill: number;
-  efficiencyScore?: number;
-  savedAt: string;
+export interface TopApplianceSummary {
+  name: string;
+  count: number;
+  hoursPerDay: number;
+  wattsUsed: number;
+  estimatedMonthlyKwh: number;
+  estimatedMonthlyCost: number;
+  sharePercent: number;
 }
 
-export interface UsageRecord {
+export type HistorySource = 'Predicted (baseline)' | 'Actual (user-entered)';
+
+export interface HistoryRecord {
   id: string;
+  timestamp: string;
+  source: HistorySource;
   month: string;
   year: number;
   unitsKwh: number;
-  billInr: number;
-  efficiencyScore?: number;
-  updatedAt: string;
+  // Present on Actual (user-entered)
+  billInr?: number;
+  // Present on Predicted (baseline)
+  familySize?: number;
+  houseArea?: number;
+  temperature?: number;
+  hasSolarPanel?: boolean;
+  previousBill?: number;
+  predictedBill?: number;
+  expectedConsumptionKwh?: number;
+  applianceInputs?: Record<string, ApplianceInputItem>;
+  appliancesSummary?: AppliancePrediction[];
+  top3Appliances?: TopApplianceSummary[];
+  efficiencyScore?: number | null;
+  efficiencyBand?: string | null;
+  tariffNote?: string;
 }
 
 export interface SimulatorScenario {

@@ -1,35 +1,33 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useCallback,
+  useMemo,
+} from 'react';
 import type {
   FeatureImportanceState,
-  HistoryEntry,
+  HistoryRecord,
   HouseholdAlert,
   HouseholdInput,
   PredictionResult,
   RouteId,
   SimulatorScenario,
-  UsageRecord,
 } from '../types/energy';
 import {
   fetchFeatureImportance,
   predictElectricityBill,
 } from '../services/predictionService.js';
 import {
-  appendHistoryEntry,
-  clearAllPowerGenomeData,
-  loadCompletedRecommendations,
-  loadDismissedAlerts,
-  loadHistory,
-  loadHouseholdInput,
-  loadLatestPrediction,
-  loadSavedScenarios,
-  loadUsageRecords,
-  saveCompletedRecommendations,
-  saveDismissedAlerts,
-  saveHouseholdInput,
-  saveLatestPrediction,
-  saveSavedScenarios,
-  saveUsageRecords,
-} from '../utils/storage.js';
+  addManualHistoryRecord,
+  clearPermanentHistory,
+  deleteHistoryRecordById,
+  loadPermanentHistory,
+  resetCurrentSession,
+  saveCurrentSession,
+  updateManualHistoryRecord,
+} from '../utils/sessionManager.js';
 
 export type ThemeMode = 'dark' | 'light';
 
@@ -38,34 +36,47 @@ interface EnergyContextValue {
   setTheme: (theme: ThemeMode) => void;
   activeRoute: RouteId;
   navigate: (route: RouteId) => void;
+
+  // Active session state (blank on every app open)
+  sessionVersion: number;
+  calculationNonce: number;
   householdInput: HouseholdInput | null;
   prediction: PredictionResult | null;
-  history: HistoryEntry[];
   featureImportance: FeatureImportanceState;
   isCalculating: boolean;
   calculateAndSave: (input: HouseholdInput) => Promise<PredictionResult>;
-  clearSavedData: () => void;
+  resetSession: () => { archived: boolean };
 
-  // Phase 2: Recommendations
+  // Session-archived toast
+  showArchivedToast: boolean;
+  dismissArchivedToast: () => void;
+
+  // Recommendations (active session)
   completedRecIds: string[];
   toggleRecCompleted: (id: string) => void;
 
-  // Phase 2: Alerts
+  // Alerts (active session)
   activeAlerts: HouseholdAlert[];
   dismissedAlertIds: string[];
   dismissAlert: (id: string) => void;
   restoreAllAlerts: () => void;
 
-  // Phase 2: Savings Simulator
+  // Savings Simulator (active session)
   savedScenarios: SimulatorScenario[];
   saveSimulatorScenario: (scenario: SimulatorScenario) => void;
   deleteSimulatorScenario: (id: string) => void;
 
-  // Phase 2: Usage History
-  usageRecords: UsageRecord[];
-  addUsageRecord: (record: Omit<UsageRecord, 'id' | 'updatedAt'>) => void;
-  updateUsageRecord: (record: UsageRecord) => void;
-  deleteUsageRecord: (id: string) => void;
+  // Permanent History (`powergenome_history`)
+  history: HistoryRecord[];
+  addManualRecord: (record: {
+    month: string;
+    year: number;
+    unitsKwh: number;
+    billInr: number;
+  }) => void;
+  updateManualRecord: (record: HistoryRecord) => void;
+  deleteHistoryRecord: (id: string) => void;
+  clearAllHistory: () => void;
 }
 
 const VALID_ROUTES: RouteId[] = [
@@ -100,35 +111,50 @@ function getInitialTheme(): ThemeMode {
 
 const EnergyContext = createContext<EnergyContextValue | undefined>(undefined);
 
-export function EnergyProvider({ children }: { children: React.ReactNode }) {
+export function EnergyProvider({
+  children,
+  initialArchivedToast = false,
+}: {
+  children: React.ReactNode;
+  initialArchivedToast?: boolean;
+}) {
   const [theme, setThemeState] = useState<ThemeMode>(getInitialTheme);
   const [activeRoute, setActiveRoute] = useState<RouteId>(getInitialRoute);
-  const [householdInput, setHouseholdInput] = useState<HouseholdInput | null>(() =>
-    loadHouseholdInput()
-  );
-  const [prediction, setPrediction] = useState<PredictionResult | null>(() =>
-    loadLatestPrediction()
-  );
-  const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
-  const [completedRecIds, setCompletedRecIds] = useState<string[]>(() =>
-    loadCompletedRecommendations()
-  );
-  const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>(() =>
-    loadDismissedAlerts()
-  );
-  const [savedScenarios, setSavedScenarios] = useState<SimulatorScenario[]>(() =>
-    loadSavedScenarios()
-  );
-  const [usageRecords, setUsageRecords] = useState<UsageRecord[]>(() =>
-    loadUsageRecords()
-  );
 
+  // Active session ALWAYS starts fresh/empty on page load
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionTimestamp, setSessionTimestamp] = useState<string | null>(null);
+  const [sessionVersion, setSessionVersion] = useState(0);
+  const [calculationNonce, setCalculationNonce] = useState(0);
+
+  const [householdInput, setHouseholdInput] = useState<HouseholdInput | null>(null);
+  const [prediction, setPrediction] = useState<PredictionResult | null>(null);
+  const [completedRecIds, setCompletedRecIds] = useState<string[]>([]);
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([]);
+  const [savedScenarios, setSavedScenarios] = useState<SimulatorScenario[]>([]);
+
+  // Permanent history loaded from `powergenome_history`
+  const [history, setHistory] = useState<HistoryRecord[]>(() => loadPermanentHistory());
+
+  const [showArchivedToast, setShowArchivedToast] = useState<boolean>(initialArchivedToast);
   const [isCalculating, setIsCalculating] = useState(false);
   const [featureImportance, setFeatureImportance] = useState<FeatureImportanceState>({
     loaded: false,
     connected: false,
     features: [],
   });
+
+  useEffect(() => {
+    if (!showArchivedToast) return;
+    const timer = window.setTimeout(() => {
+      setShowArchivedToast(false);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [showArchivedToast]);
+
+  const dismissArchivedToast = useCallback(() => {
+    setShowArchivedToast(false);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -179,145 +205,214 @@ export function EnergyProvider({ children }: { children: React.ReactNode }) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const calculateAndSave = useCallback(async (input: HouseholdInput) => {
-    setIsCalculating(true);
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 420));
-      const result = (await predictElectricityBill(input)) as PredictionResult;
+  const calculateAndSave = useCallback(
+    async (rawInput: HouseholdInput) => {
+      setIsCalculating(true);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 350));
 
-      setHouseholdInput(input);
-      setPrediction(result);
-      saveHouseholdInput(input);
-      saveLatestPrediction(result);
+        // Deep clone inputs so no reference mutation or cached value leaks
+        const freshInput: HouseholdInput = JSON.parse(JSON.stringify(rawInput));
+        const freshPrediction = (await predictElectricityBill(freshInput)) as PredictionResult;
 
-      // Reset dismissed alerts when new household inputs are calculated
-      setDismissedAlertIds([]);
-      saveDismissedAlerts([]);
+        // Reuse sessionId within the same active session so re-calculating replaces current prediction
+        // without creating extra history records until next app open or Reset
+        const activeSessionId =
+          sessionId || `pg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const activeTimestamp = new Date().toISOString();
 
-      const entry: HistoryEntry = {
-        month: input.month,
-        actualUnitsKwh: Number(input.unitsConsumed) || 0,
-        expectedNextUnitsKwh: result.expectedKwh,
-        previousBill: Number(input.previousBill) || 0,
-        predictedBill: result.predictedBill,
-        efficiencyScore: result.efficiency?.score,
-        savedAt: result.generatedAt,
-      };
-      const updatedHistory = appendHistoryEntry(entry) as HistoryEntry[];
-      setHistory(updatedHistory);
+        setSessionId(activeSessionId);
+        setSessionTimestamp(activeTimestamp);
+        setHouseholdInput(freshInput);
+        setPrediction(freshPrediction);
+        setDismissedAlertIds([]);
+        setCompletedRecIds([]);
+        setCalculationNonce((n) => n + 1);
 
-      // Sync real user-entered billing month into Usage History records cleanly
-      const currentYear = new Date().getFullYear();
-      setUsageRecords((prev) => {
-        const existingIdx = prev.findIndex(
-          (r) => r.month === input.month && r.year === currentYear
-        );
-        const recordPayload: UsageRecord = {
-          id: existingIdx >= 0 ? prev[existingIdx].id : `${input.month}-${currentYear}`,
-          month: input.month,
-          year: currentYear,
-          unitsKwh: Number(input.unitsConsumed) || 0,
-          billInr: Number(input.previousBill) || 0,
-          efficiencyScore: result.efficiency?.score,
-          updatedAt: result.generatedAt,
-        };
-        const next =
-          existingIdx >= 0
-            ? prev.map((item, idx) => (idx === existingIdx ? recordPayload : item))
-            : [...prev, recordPayload];
-        saveUsageRecords(next);
+        saveCurrentSession({
+          sessionId: activeSessionId,
+          timestamp: activeTimestamp,
+          householdInput: freshInput,
+          prediction: freshPrediction,
+          completedRecIds: [],
+          savedScenarios,
+          dismissedAlertIds: [],
+        });
+
+        return freshPrediction;
+      } finally {
+        setIsCalculating(false);
+      }
+    },
+    [sessionId, savedScenarios]
+  );
+
+  const resetSession = useCallback(() => {
+    const currentSnapshot =
+      prediction && householdInput
+        ? {
+            sessionId,
+            timestamp: sessionTimestamp || prediction.generatedAt,
+            householdInput,
+            prediction,
+            completedRecIds,
+            savedScenarios,
+            dismissedAlertIds,
+          }
+        : null;
+
+    const result = resetCurrentSession(currentSnapshot);
+
+    setHistory(result.history as HistoryRecord[]);
+    setSessionId(null);
+    setSessionTimestamp(null);
+    setHouseholdInput(null);
+    setPrediction(null);
+    setCompletedRecIds([]);
+    setDismissedAlertIds([]);
+    setSavedScenarios([]);
+    setSessionVersion((v) => v + 1);
+    setCalculationNonce((n) => n + 1);
+    navigate('household');
+
+    return { archived: Boolean(result.archived) };
+  }, [
+    sessionId,
+    sessionTimestamp,
+    householdInput,
+    prediction,
+    completedRecIds,
+    savedScenarios,
+    dismissedAlertIds,
+    navigate,
+  ]);
+
+  const toggleRecCompleted = useCallback(
+    (id: string) => {
+      setCompletedRecIds((prev) => {
+        const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+        if (prediction && householdInput) {
+          saveCurrentSession({
+            sessionId,
+            timestamp: sessionTimestamp,
+            householdInput,
+            prediction,
+            completedRecIds: next,
+            savedScenarios,
+            dismissedAlertIds,
+          });
+        }
         return next;
       });
+    },
+    [prediction, householdInput, sessionId, sessionTimestamp, savedScenarios, dismissedAlertIds]
+  );
 
-      return result;
-    } finally {
-      setIsCalculating(false);
-    }
-  }, []);
-
-  const toggleRecCompleted = useCallback((id: string) => {
-    setCompletedRecIds((prev) => {
-      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
-      saveCompletedRecommendations(next);
-      return next;
-    });
-  }, []);
-
-  const dismissAlert = useCallback((id: string) => {
-    setDismissedAlertIds((prev) => {
-      if (prev.includes(id)) return prev;
-      const next = [...prev, id];
-      saveDismissedAlerts(next);
-      return next;
-    });
-  }, []);
+  const dismissAlert = useCallback(
+    (id: string) => {
+      setDismissedAlertIds((prev) => {
+        if (prev.includes(id)) return prev;
+        const next = [...prev, id];
+        if (prediction && householdInput) {
+          saveCurrentSession({
+            sessionId,
+            timestamp: sessionTimestamp,
+            householdInput,
+            prediction,
+            completedRecIds,
+            savedScenarios,
+            dismissedAlertIds: next,
+          });
+        }
+        return next;
+      });
+    },
+    [prediction, householdInput, sessionId, sessionTimestamp, completedRecIds, savedScenarios]
+  );
 
   const restoreAllAlerts = useCallback(() => {
     setDismissedAlertIds([]);
-    saveDismissedAlerts([]);
-  }, []);
+    if (prediction && householdInput) {
+      saveCurrentSession({
+        sessionId,
+        timestamp: sessionTimestamp,
+        householdInput,
+        prediction,
+        completedRecIds,
+        savedScenarios,
+        dismissedAlertIds: [],
+      });
+    }
+  }, [prediction, householdInput, sessionId, sessionTimestamp, completedRecIds, savedScenarios]);
 
   const activeAlerts = useMemo(() => {
     if (!prediction?.alerts) return [];
     return prediction.alerts.filter((a) => !dismissedAlertIds.includes(a.id));
   }, [prediction, dismissedAlertIds]);
 
-  const saveSimulatorScenario = useCallback((scenario: SimulatorScenario) => {
-    setSavedScenarios((prev) => {
-      const next = [...prev.slice(-2), scenario]; // Max 3 saved scenarios
-      saveSavedScenarios(next);
-      return next;
-    });
+  const saveSimulatorScenario = useCallback(
+    (scenario: SimulatorScenario) => {
+      setSavedScenarios((prev) => {
+        const next = [...prev.slice(-2), scenario];
+        if (prediction && householdInput) {
+          saveCurrentSession({
+            sessionId,
+            timestamp: sessionTimestamp,
+            householdInput,
+            prediction,
+            completedRecIds,
+            savedScenarios: next,
+            dismissedAlertIds,
+          });
+        }
+        return next;
+      });
+    },
+    [prediction, householdInput, sessionId, sessionTimestamp, completedRecIds, dismissedAlertIds]
+  );
+
+  const deleteSimulatorScenario = useCallback(
+    (id: string) => {
+      setSavedScenarios((prev) => {
+        const next = prev.filter((s) => s.id !== id);
+        if (prediction && householdInput) {
+          saveCurrentSession({
+            sessionId,
+            timestamp: sessionTimestamp,
+            householdInput,
+            prediction,
+            completedRecIds,
+            savedScenarios: next,
+            dismissedAlertIds,
+          });
+        }
+        return next;
+      });
+    },
+    [prediction, householdInput, sessionId, sessionTimestamp, completedRecIds, dismissedAlertIds]
+  );
+
+  const addManualRecord = useCallback(
+    (record: { month: string; year: number; unitsKwh: number; billInr: number }) => {
+      const updated = addManualHistoryRecord(record) as HistoryRecord[];
+      setHistory(updated);
+    },
+    []
+  );
+
+  const updateManualRecord = useCallback((record: HistoryRecord) => {
+    const updated = updateManualHistoryRecord(record) as HistoryRecord[];
+    setHistory(updated);
   }, []);
 
-  const deleteSimulatorScenario = useCallback((id: string) => {
-    setSavedScenarios((prev) => {
-      const next = prev.filter((s) => s.id !== id);
-      saveSavedScenarios(next);
-      return next;
-    });
+  const deleteHistoryRecord = useCallback((id: string) => {
+    const updated = deleteHistoryRecordById(id) as HistoryRecord[];
+    setHistory(updated);
   }, []);
 
-  const addUsageRecord = useCallback((record: Omit<UsageRecord, 'id' | 'updatedAt'>) => {
-    const newRecord: UsageRecord = {
-      ...record,
-      id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      updatedAt: new Date().toISOString(),
-    };
-    setUsageRecords((prev) => {
-      const next = [...prev, newRecord];
-      saveUsageRecords(next);
-      return next;
-    });
-  }, []);
-
-  const updateUsageRecord = useCallback((record: UsageRecord) => {
-    setUsageRecords((prev) => {
-      const next = prev.map((item) =>
-        item.id === record.id ? { ...record, updatedAt: new Date().toISOString() } : item
-      );
-      saveUsageRecords(next);
-      return next;
-    });
-  }, []);
-
-  const deleteUsageRecord = useCallback((id: string) => {
-    setUsageRecords((prev) => {
-      const next = prev.filter((item) => item.id !== id);
-      saveUsageRecords(next);
-      return next;
-    });
-  }, []);
-
-  const clearSavedData = useCallback(() => {
-    clearAllPowerGenomeData();
-    setHouseholdInput(null);
-    setPrediction(null);
-    setHistory([]);
-    setCompletedRecIds([]);
-    setDismissedAlertIds([]);
-    setSavedScenarios([]);
-    setUsageRecords([]);
+  const clearAllHistory = useCallback(() => {
+    const updated = clearPermanentHistory() as HistoryRecord[];
+    setHistory(updated);
   }, []);
 
   return (
@@ -327,13 +422,16 @@ export function EnergyProvider({ children }: { children: React.ReactNode }) {
         setTheme,
         activeRoute,
         navigate,
+        sessionVersion,
+        calculationNonce,
         householdInput,
         prediction,
-        history,
         featureImportance,
         isCalculating,
         calculateAndSave,
-        clearSavedData,
+        resetSession,
+        showArchivedToast,
+        dismissArchivedToast,
         completedRecIds,
         toggleRecCompleted,
         activeAlerts,
@@ -343,10 +441,11 @@ export function EnergyProvider({ children }: { children: React.ReactNode }) {
         savedScenarios,
         saveSimulatorScenario,
         deleteSimulatorScenario,
-        usageRecords,
-        addUsageRecord,
-        updateUsageRecord,
-        deleteUsageRecord,
+        history,
+        addManualRecord,
+        updateManualRecord,
+        deleteHistoryRecord,
+        clearAllHistory,
       }}
     >
       {children}

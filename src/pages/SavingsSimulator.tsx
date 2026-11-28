@@ -23,6 +23,7 @@ export function SavingsSimulator() {
   const {
     householdInput,
     prediction,
+    calculationNonce,
     savedScenarios,
     saveSimulatorScenario,
     deleteSimulatorScenario,
@@ -41,7 +42,7 @@ export function SavingsSimulator() {
       initial[def.key] = Math.min(24, Math.max(0, Number(entry?.hoursPerDay) || 0));
     }
     setHoursMap(initial);
-  }, [householdInput]);
+  }, [householdInput, calculationNonce]);
 
   const simulation = useMemo(() => {
     if (!householdInput || !prediction) return null;

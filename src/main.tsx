@@ -1,5 +1,14 @@
-import {createRoot} from 'react-dom/client';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { initSession } from './utils/sessionManager.js';
 
-createRoot(document.getElementById('root')!).render(<App />);
+// Run session initialization strictly once before the first render of any page
+const initialSessionInfo = initSession();
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <App initialArchivedToast={initialSessionInfo.archived} />
+  </StrictMode>
+);

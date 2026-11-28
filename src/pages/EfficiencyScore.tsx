@@ -101,13 +101,24 @@ export function EfficiencyScore() {
   }
 
   const { efficiency } = prediction;
-  const scoreHistoryData = history
+  const archivedScores = history
     .filter((h) => typeof h.efficiencyScore === 'number')
+    .slice(0, 11)
+    .reverse()
     .map((h) => ({
-      month: h.month.slice(0, 3),
-      fullMonth: h.month,
-      score: h.efficiencyScore,
+      month: `${h.month.slice(0, 3)} ${String(h.year).slice(-2)}`,
+      fullMonth: `${h.month} ${h.year} (Archived)`,
+      score: h.efficiencyScore as number,
     }));
+
+  const scoreHistoryData = [
+    ...archivedScores,
+    {
+      month: 'Current',
+      fullMonth: `${prediction.month} (Current Session)`,
+      score: efficiency.score,
+    },
+  ];
 
   return (
     <div className="space-y-6">

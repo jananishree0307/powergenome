@@ -24,7 +24,10 @@ function getBlankFormState(): HouseholdInput {
 }
 
 export function HouseholdForm() {
-  const { householdInput, calculateAndSave, isCalculating, navigate } = useEnergy();
+  const { householdInput, prediction, calculateAndSave, resetSession, isCalculating, navigate } =
+    useEnergy();
+
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
 
   const [formState, setFormState] = useState<HouseholdInput>(() => {
     if (householdInput) {
@@ -149,7 +152,13 @@ export function HouseholdForm() {
     navigate('prediction');
   };
 
-  const handleReset = () => {
+  const handleRequestReset = () => {
+    setShowResetConfirm(true);
+  };
+
+  const handleConfirmReset = () => {
+    setShowResetConfirm(false);
+    resetSession();
     setFormState(getBlankFormState());
     setErrors({});
     setFormBannerError(null);
@@ -532,7 +541,7 @@ export function HouseholdForm() {
       <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111B18] p-4 sm:p-5 shadow-xs">
         <button
           type="button"
-          onClick={handleReset}
+          onClick={handleRequestReset}
           disabled={isCalculating}
           className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800/70 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
         >
@@ -558,6 +567,49 @@ export function HouseholdForm() {
           )}
         </button>
       </div>
+
+      {/* Reset Confirmation Modal */}
+      {showResetConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reset-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111B18] p-6 shadow-xl">
+            <h3
+              id="reset-dialog-title"
+              className="text-lg font-semibold text-slate-900 dark:text-slate-100"
+            >
+              Confirm Session Reset
+            </h3>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              Reset will clear the current data. It will be saved to history first.
+            </p>
+            {!prediction && (
+              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                No completed prediction exists yet, so only the current blank/partial form fields will be cleared.
+              </p>
+            )}
+            <div className="mt-6 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setShowResetConfirm(false)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800/70 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmReset}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 cursor-pointer"
+              >
+                Confirm
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </form>
   );
 }

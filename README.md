@@ -64,9 +64,22 @@ PowerGenome is a frontend-only React + Vite + Tailwind CSS application designed 
 │   │   └── predictionService.js              # All prediction, tariff, and feature-importance loading logic
 │   ├── types/
 │   │   └── energy.ts                         # TypeScript types
-│   └── utils/                                # Appliance defaults, INR/kWh formatters, localStorage helpers
+│   ├── utils/                                # Appliance defaults, efficiencyScore.js, formatters, sessionManager.js
 └── package.json
 ```
+
+---
+
+## Session & History Architecture (`src/utils/sessionManager.js`)
+
+PowerGenome keeps active session state and permanent history strictly separated in `localStorage`:
+
+- **`powergenome_current`** (active session): Created only when you click **Calculate My Next Bill** (holding your form inputs, appliance inputs, latest prediction, recommendation progress, simulator scenarios, and dismissed alerts). Re-calculating in the same session replaces `powergenome_current` cleanly without duplicating history.
+- **`powergenome_history`** (permanent archive): Never cleared automatically. Stores both archived session predictions (`Predicted (baseline)`) and manually logged monthly bills (`Actual (user-entered)`).
+
+### Lifecycle Rules
+1. **On app open / refresh (`initSession()`)**: Runs once before the first render. If `powergenome_current` holds a completed prediction, it archives ONE duplicate-safe record into `powergenome_history` and shows a toast (`"Your previous session was saved to Usage History."`). Partial uncalculated inputs are discarded. `powergenome_current` is deleted so every visit starts blank.
+2. **Reset Form (`resetCurrentSession()`)**: Prompts for confirmation, archives any completed prediction to `powergenome_history` first, clears `powergenome_current`, resets all active pages, and returns to a blank Household Information form.
 
 ---
 

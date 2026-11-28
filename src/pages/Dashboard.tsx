@@ -59,16 +59,28 @@ export function Dashboard() {
   const isIncrease = prediction.differenceAmount > 0;
   const isDecrease = prediction.differenceAmount < 0;
 
-  const consumptionChartData = [
-    ...history.map((entry) => ({
-      name: entry.month.slice(0, 3),
-      fullLabel: `${entry.month} (Actual)`,
-      kwh: entry.actualUnitsKwh,
+  const actualHistoryPoints = history
+    .filter((entry) => entry.source === 'Actual (user-entered)')
+    .slice(0, 6)
+    .reverse()
+    .map((entry) => ({
+      name: `${entry.month.slice(0, 3)} ${String(entry.year).slice(-2)}`,
+      fullLabel: `${entry.month} ${entry.year} (Actual)`,
+      kwh: entry.unitsKwh,
       kind: 'Actual',
-    })),
+    }));
+
+  const consumptionChartData = [
+    ...actualHistoryPoints,
+    {
+      name: householdInput.month.slice(0, 3),
+      fullLabel: `${householdInput.month} (Current Actual)`,
+      kwh: prediction.actualUnitsConsumed,
+      kind: 'Actual',
+    },
     {
       name: 'Next Mo.',
-      fullLabel: 'Next Month (Predicted)',
+      fullLabel: 'Next Month (Predicted baseline)',
       kwh: prediction.expectedKwh,
       kind: 'Predicted',
     },
