@@ -1,0 +1,43 @@
+{
+  "modelName": "XGBoost Residential Bill Regressor (Example)",
+  "generatedAt": "2026-01-15",
+  "note": "Rename this file to feature_importance.json and populate with precomputed SHAP mean |impact| values from your trained model.",
+  "features": [
+    {
+      "feature": "unitsConsumed",
+      "label": "Previous Monthly Units (kWh)",
+      "importance": 0.42,
+      "direction": "increases"
+    },
+    {
+      "feature": "acHours",
+      "label": "Air Conditioner Daily Hours",
+      "importance": 0.24,
+      "direction": "increases"
+    },
+    {
+      "feature": "temperature",
+      "label": "Average Outdoor Temperature (°C)",
+      "importance": 0.14,
+      "direction": "increases"
+    },
+    {
+      "feature": "hasSolarPanel",
+      "label": "Rooftop Solar Panel Available",
+      "importance": 0.09,
+      "direction": "decreases"
+    },
+    {
+      "feature": "familySize",
+      "label": "Household Family Size",
+      "importance": 0.06,
+      "direction": "increases"
+    },
+    {
+      "feature": "houseArea",
+      "label": "House Area (sq. ft.)",
+      "importance": 0.05,
+      "direction": "increases"
+    }
+  ]
+}
